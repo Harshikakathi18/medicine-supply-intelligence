@@ -421,6 +421,19 @@ def _validate_inventory(
     return pd.DataFrame(cleaned_rows), errors
 
 
+def _parse_dates(series: pd.Series) -> pd.Series:
+    """Parse a whole date column in one pass; only leftovers use the slower mixed-format parser."""
+    try:
+        parsed = pd.to_datetime(series, errors="coerce", format="ISO8601")
+    except (ValueError, TypeError):
+        parsed = pd.Series(pd.NaT, index=series.index, dtype="datetime64[ns]")
+    leftover = parsed.isna() & series.notna()
+    if leftover.any():
+        parsed = parsed.copy()
+        parsed.loc[leftover] = pd.to_datetime(series[leftover], errors="coerce", format="mixed")
+    return parsed
+
+
 def _validate_consumption(
     raw_df: pd.DataFrame | None,
     valid_fac_ids: set[str],
@@ -435,7 +448,7 @@ def _validate_consumption(
             f"{file_label} is required. Upload a CSV with columns: {', '.join(REQUIRED_COLUMNS['daily_consumption'])}."
         ], warnings
 
-    df = raw_df.copy()
+    df = raw_df.copy().reset_index(drop=True)
     df.columns = [str(c).strip() for c in df.columns]
     missing = [c for c in REQUIRED_COLUMNS["daily_consumption"] if c not in df.columns]
     if missing:
@@ -447,46 +460,48 @@ def _validate_consumption(
             f"{file_label}: file has 0 rows. Add daily consumption history rows."
         ], warnings
 
-    cleaned_rows: list[dict[str, Any]] = []
-    for pos, (_, row) in enumerate(df.iterrows()):
-        rnum = _row_num(pos)
-        dt_val = pd.to_datetime(row["date"], errors="coerce")
-        if pd.isna(dt_val):
-            errors.append(
-                f"{file_label} row {rnum}: invalid date '{row['date']}'. Use YYYY-MM-DD format."
-            )
-            continue
+    dates = _parse_dates(df["date"])
+    fac_ids = df["facility_id"].map(lambda v: "" if pd.isna(v) else str(v).strip())
+    med_ids = df["medicine_id"].map(lambda v: "" if pd.isna(v) else str(v).strip())
+    units = pd.to_numeric(df["units_dispensed"], errors="coerce")
 
-        fac_id = "" if pd.isna(row["facility_id"]) else str(row["facility_id"]).strip()
-        med_id = "" if pd.isna(row["medicine_id"]) else str(row["medicine_id"]).strip()
-        if fac_id not in valid_fac_ids:
-            errors.append(
-                f"{file_label} row {rnum}: unknown facility_id '{fac_id}'. Add it to facilities.csv or correct the ID."
-            )
-            continue
-        if med_id not in valid_med_ids:
-            errors.append(
-                f"{file_label} row {rnum}: unknown medicine_id '{med_id}'. Add it to medicines.csv or correct the ID."
-            )
-            continue
+    bad_date = dates.isna()
+    bad_fac = ~bad_date & ~fac_ids.isin(valid_fac_ids)
+    bad_med = ~bad_date & ~bad_fac & ~med_ids.isin(valid_med_ids)
+    bad_units = ~bad_date & ~bad_fac & ~bad_med & (units.isna() | (units < 0))
+    bad_any = bad_date | bad_fac | bad_med | bad_units
 
-        units_val = pd.to_numeric(row["units_dispensed"], errors="coerce")
-        if pd.isna(units_val) or float(units_val) < 0:
+    for pos in bad_any.to_numpy().nonzero()[0]:
+        rnum = _row_num(int(pos))
+        if bad_date.iat[pos]:
             errors.append(
-                f"{file_label} row {rnum}: units_dispensed '{row['units_dispensed']}' cannot be negative or non-numeric."
+                f"{file_label} row {rnum}: invalid date '{df['date'].iat[pos]}'. Use YYYY-MM-DD format."
             )
-            continue
+        elif bad_fac.iat[pos]:
+            errors.append(
+                f"{file_label} row {rnum}: unknown facility_id '{fac_ids.iat[pos]}'. "
+                "Add it to facilities.csv or correct the ID."
+            )
+        elif bad_med.iat[pos]:
+            errors.append(
+                f"{file_label} row {rnum}: unknown medicine_id '{med_ids.iat[pos]}'. "
+                "Add it to medicines.csv or correct the ID."
+            )
+        else:
+            errors.append(
+                f"{file_label} row {rnum}: units_dispensed '{df['units_dispensed'].iat[pos]}' "
+                "cannot be negative or non-numeric."
+            )
 
-        cleaned_rows.append(
-            {
-                "date": pd.Timestamp(dt_val).strftime("%Y-%m-%d"),
-                "facility_id": fac_id,
-                "medicine_id": med_id,
-                "units_dispensed": round(float(units_val)),
-            }
-        )
-
-    cleaned_df = pd.DataFrame(cleaned_rows)
+    ok = ~bad_any
+    cleaned_df = pd.DataFrame(
+        {
+            "date": dates[ok].dt.strftime("%Y-%m-%d"),
+            "facility_id": fac_ids[ok],
+            "medicine_id": med_ids[ok],
+            "units_dispensed": units[ok].round().astype("int64"),
+        }
+    ).reset_index(drop=True)
     if not cleaned_df.empty:
         counts = cleaned_df.groupby(["facility_id", "medicine_id"])["date"].nunique()
         short_pairs = [
