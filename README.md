@@ -10,11 +10,11 @@ Built for the **PromptWars x Technical Community University** hackathon, challen
 
 \---
 
-## 1\. The problem
+## 1. The problem
 
 A hospital pharmacy runs out of an essential medicine while another nearby facility holds the same medicine unused, sometimes close to expiry. The medicine exists, but it is not **visible, predicted or allocated** efficiently.
 
-## 2\. The solution
+## 2. The solution
 
 A Streamlit platform running on simulated (or uploaded) inventory, consumption, expiry and supplier data. It forecasts demand, predicts when each facility runs out, flags batches that will expire unused, proposes expiry-aware and transit-aware transfers, plans procurement, and explains every recommendation in plain English.
 
@@ -30,7 +30,7 @@ A Streamlit platform running on simulated (or uploaded) inventory, consumption, 
 |Transfer proposal for authorised personnel|Every transfer starts as "Pending approval"; only the Supply Manager role can approve or reject; nothing changes inventory|**Redistribution** tab|
 |Simulated data only, no physical intervention|Deterministic generator (seed 42), or your own CSV upload|`data/generator.py`, `data/loader.py`|
 
-## 3\. Demo scenario from the brief (Medicine X)
+## 3. Demo scenario from the brief (Medicine X)
 
 The generated data embeds the challenge's example across Facilities A, B and C:
 
@@ -48,7 +48,7 @@ The generated data embeds the challenge's example across Facilities A, B and C:
 
 Open the **Demo Scenario** view in the app to walk through these steps.
 
-## 4\. Architecture
+## 4. Architecture
 
 ```mermaid
 flowchart LR
@@ -69,7 +69,7 @@ flowchart LR
 
 All engine modules are **pure functions over pandas DataFrames**: no hidden state, inputs are never mutated, and every row carries a plain-English `reason`.
 
-## 5\. How the algorithms work
+## 5. How the algorithms work
 
 * **Forecasting.** Holt-Winters exponential smoothing with a damped trend and weekly seasonality when at least 28 days of history exist. Low-volume series (under 2 units/day), short series and flat series fall back to a 14-day rolling mean so forecasts never drift on noise. Forecasts are clipped at zero and cached to disk, keyed by a hash of the input data.
 * **Stockout prediction.** Usable (non-expired) stock is depleted day by day in FEFO order against forecast demand, so a batch that expires mid-horizon cannot cover later demand. Risk levels: Critical up to 7 days, High up to 14, Medium up to 30, Low otherwise.
@@ -78,11 +78,11 @@ All engine modules are **pure functions over pandas DataFrames**: no hidden stat
 * **Procurement.** `safety stock = z x demand std x sqrt(lead time)` and `reorder point = demand x lead time + safety stock`. Order quantity covers the target horizon plus lead time, net of stock and timely open orders, rounded up to the supplier's minimum order quantity. Quantities **ignore unapproved transfers by default**, and a toggle shows the reduced order if transfers are approved. If the supplier lead time is longer than the time left, the order is flagged as late and the reason says to bridge with a transfer.
 * **Explanations.** Deterministic templates quote the real numbers behind every recommendation. Optional Gemini rewording runs only when you click a button; any rewrite that changes or invents a number or date is rejected and the deterministic text is shown.
 
-## 6\. Using your own data
+## 6. Using your own data
 
 Upload `facilities.csv`, `medicines.csv`, `inventory_batches.csv`, `daily_consumption.csv` and optionally `pending_orders.csv` from the sidebar (templates can be downloaded there). Files are validated first: you get the file, row and a plain-English fix for any problem, and the previous valid data stays active. Uploaded data is processed in memory for the session only and is never written to the repository.
 
-## 7\. Quick start
+## 7. Quick start
 
 ```bash
 git clone https://github.com/Harshikakathi18/medicine-supply-intelligence.git
@@ -102,18 +102,18 @@ ruff check .
 python -m pytest -W error -q
 ```
 
-## 8\. Quality, security, efficiency, testing, accessibility
+## 8. Quality, security, efficiency, testing, accessibility
 
-|Area|What was done|
-|-|-|
-|**Code quality**|Typed, documented pure functions; a clear `data/`, `engine/`, `tests/` layout; one responsibility per module; `ruff` clean; deterministic data with a fixed seed|
-|**Security**|No secrets in code (`.env` is git-ignored, `.env.example` is blank); uploads are size-capped, validated and kept in memory; transfers never execute automatically and need a role-gated approval; tests never use a real API key or the network; the Gemini rewording is verified against the underlying numbers|
-|**Efficiency**|Forecasts cached on disk by data hash; Streamlit caching on load and compute steps; low-volume series use a cheap rolling mean; a full forecast over 128 facility-medicine pairs takes about 2 seconds warm; greedy transfer matching|
-|**Testing**|Unit tests for every engine module (boundary cases such as exactly 30 and 60 days to expiry, MOQ rounding, trip splitting, cold-chain and arrival gates), invariant tests on the full generated dataset (no batch over-allocated, donors keep their safety cover, every arrival before the stockout, every transfer pending), loader validation tests, mocked-Gemini tests (missing key, error, timeout, number tampering), and an app smoke test; run with warnings as errors|
-|**Accessibility**|Every chart has a table equivalent; risk levels are written as text, never colour alone; keyboard-operable native Streamlit widgets; plain-English reasons and empty-state messages|
-|**Problem alignment**|Section 2 maps each requirement to code; the brief's Medicine X/Y/Z example is built into the data and the Demo Scenario view|
+| Area | What was done |
+|---|---|
+| **Code quality** | Typed, documented pure functions in a clear `data/`, `engine/`, `tests/` layout; one responsibility per module; `ruff` clean; deterministic data with a fixed seed |
+| **Security** | No secrets in code (`.env` is git-ignored, `.env.example` is blank); uploads are CSV only, validated and kept in memory; upload size is capped at 20 MB and XSRF protection is on; uploads are limited to 500,000 rows and 60 columns per file; CSV downloads neutralise spreadsheet formula injection; data sent to Gemini is sanitised and the rewrite is verified against the underlying numbers; dependencies are pinned; `bandit` and `pip-audit` report no issues; transfers never execute automatically and need a role-gated approval; tests never use a real API key or the network |
+| **Efficiency** | Forecasts cached on disk by data hash; Streamlit caching per pipeline stage, so changing a filter recomputes only what depends on it; upload validation is vectorised, so a file of over 100,000 consumption rows validates in seconds; low-volume series use a cheap rolling mean; the first load takes about 10 to 25 seconds, then results are cached; greedy transfer matching |
+| **Testing** | 128 automated tests with 94% coverage of `engine` and `data`: unit tests for every engine module (boundary cases such as exactly 30 and 60 days to expiry, MOQ rounding, trip splitting, cold-chain and arrival gates), invariant tests on the full generated dataset, loader validation, upload-limit and speed tests, security tests, mocked-Gemini tests, and an app smoke test; GitHub Actions runs lint and tests on every push |
+| **Accessibility** | Every chart has a title, axis titles, a plain-English caption and a "View data table" expander; risk levels and statuses are written as text, not colour alone; widgets have labels and help tooltips; friendly empty-state messages; native Streamlit controls operable by keyboard |
+| **Problem alignment** | Section 2 maps each requirement to code; the brief's Medicine X/Y/Z example is built into the data and the Demo Scenario view |
 
-## 9\. Project structure
+## 9. Project structure
 
 ```
 app.py                  Streamlit dashboard
@@ -132,7 +132,7 @@ docs/                   Screenshots
 PROMPTS.md              Log of the prompts used to build this
 ```
 
-## 10\. Screenshots
+## 10. Screenshots
 
 |Overview|Stockout predictor|
 |-|-|
@@ -146,7 +146,7 @@ PROMPTS.md              Log of the prompts used to build this
 
 ![Expiry risk](docs/expiry.png)
 
-## 11\. Assumptions and limitations
+## 11. Assumptions and limitations
 
 * Data is simulated; real systems need live feeds, and this version takes CSV uploads.
 * Demand is forecast from history only. It ignores outbreaks, seasonality beyond weekly cycles, and policy changes.
@@ -155,7 +155,7 @@ PROMPTS.md              Log of the prompts used to build this
 * Prices are illustrative rupee values.
 * Greedy matching is not guaranteed optimal across all facilities at once.
 
-## 12\. Future work
+## 12. Future work
 
 * Road-network distances and real delivery schedules
 * A global optimiser for multi-facility transfer plans
