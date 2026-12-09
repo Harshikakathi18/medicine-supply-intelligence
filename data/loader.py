@@ -343,6 +343,8 @@ def _validate_inventory(
     if "lot_number" not in df.columns:
         df["lot_number"] = None
 
+    received_dates = _parse_dates(df["received_date"])
+    expiry_dates = _parse_dates(df["expiry_date"])
     seen_batches: set[str] = set()
     cleaned_rows: list[dict[str, Any]] = []
     for pos, (_, row) in enumerate(df.iterrows()):
@@ -380,14 +382,14 @@ def _validate_inventory(
             )
             continue
 
-        rec_dt = pd.to_datetime(row["received_date"], errors="coerce")
+        rec_dt = received_dates.iat[pos]
         if pd.isna(rec_dt):
             errors.append(
                 f"{file_label} row {rnum}: invalid received_date '{row['received_date']}'. Use YYYY-MM-DD format."
             )
             continue
 
-        exp_dt = pd.to_datetime(row["expiry_date"], errors="coerce")
+        exp_dt = expiry_dates.iat[pos]
         if pd.isna(exp_dt):
             errors.append(
                 f"{file_label} row {rnum}: invalid expiry_date '{row['expiry_date']}'. Use YYYY-MM-DD format."
@@ -548,6 +550,7 @@ def _validate_pending_orders(
     if "status" not in df.columns:
         df["status"] = "Confirmed"
 
+    arrival_dates = _parse_dates(df["expected_arrival_date"])
     seen_orders: set[str] = set()
     cleaned_rows: list[dict[str, Any]] = []
     for pos, (_, row) in enumerate(df.iterrows()):
@@ -585,7 +588,7 @@ def _validate_pending_orders(
             )
             continue
 
-        arr_dt = pd.to_datetime(row["expected_arrival_date"], errors="coerce")
+        arr_dt = arrival_dates.iat[pos]
         if pd.isna(arr_dt):
             errors.append(
                 f"{file_label} row {rnum}: invalid expected_arrival_date '{row['expected_arrival_date']}'. Use YYYY-MM-DD format."
